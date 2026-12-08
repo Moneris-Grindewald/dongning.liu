@@ -1,0 +1,53 @@
+name: Publish study guide
+on:
+  push:
+    paths: ['.github/workflows/publish-study-guide.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copy the study guide and its referenced slides
+        shell: python
+        run: |
+          from pathlib import Path
+          from urllib.request import urlopen
+          from urllib.parse import quote
+          from html.parser import HTMLParser
+          from concurrent.futures import ThreadPoolExecutor
+          origin = 'https://applied-statistics-guide-c7cc40ef.lacycornbread3.chatgpt.site/'
+          root = Path('public')
+          root.mkdir()
+          html = urlopen(origin).read()
+          images = set()
+          class Slides(HTMLParser):
+              def handle_starttag(self, tag, attrs):
+                  for key, value in attrs:
+                      if key in ('href', 'src') and value and value.startswith('学习册原页/') and '..' not in value:
+                          images.add(value)
+          Slides().feed(html.decode('utf-8'))
+          assert len(images) == 254
+          def save(name):
+              data = urlopen(origin + quote(name)).read()
+              assert data[:4] == b'RIFF' and data[8:12] == b'WEBP'
+              dest = root / name
+              dest.parent.mkdir(exist_ok=True)
+              dest.write_bytes(data)
+          with ThreadPoolExecutor(max_workers=6) as pool:
+              list(pool.map(save, sorted(images)))
+          (root / 'index.html').write_bytes(html)
+          (root / '.nojekyll').touch()
+      - name: Publish static files to gh-pages
+        run: |
+          cd public
+          git init -b gh-pages
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add .
+          git commit -m "Publish interactive study guide with slide images"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:gh-pages
+        env:
+          GH_TOKEN: ${{ github.token }}
